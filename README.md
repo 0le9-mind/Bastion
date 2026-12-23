@@ -14,12 +14,12 @@
 1. console.firebase.google.com → новий проєкт → додайте Web-застосунок.
 2. Authentication → Sign-in method → увімкніть **Anonymous**. У Settings → Authorized domains додайте `<логін>.github.io`.
 3. Realtime Database → Create database → вкладка Rules → вставте вміст `database.rules.json` → Publish.
-4. Вставте конфіг (разом із `databaseURL`) у `CONFIG` на початку `js/firebase.js`.
+4. Відкрийте `config.js` і вставте посилання на базу та Web API Key (⚙ Project settings → General; якщо ключа немає, спершу увімкніть Authentication).
 
 ## BotFather
 1. `/newbot` (якщо бота ще немає), потім `/newapp`, оберіть бота.
 2. Вкажіть назву, опис, картинку 640×360 та URL GitHub Pages; задайте коротке ім'я, напр. `tanks`.
-3. Впишіть `https://t.me/<бот>/tanks` у `BOT_APP_URL` (`js/firebase.js`) — тоді запрошення друга відкриватиметься в Telegram.
+3. Впишіть `https://t.me/<бот>/tanks` у `botLink` (`config.js`) — тоді запрошення друга відкриватиметься в Telegram.
 
 ## Керування
 - Один гравець: WASD або стрілки, Space / Enter — вогонь, P — пауза.

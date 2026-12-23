@@ -1,8 +1,7 @@
 /* Firebase (анонімний вхід + Realtime Database). localStorage — основне сховище, хмара — синхронізація. */
-const CONFIG = { // <-- вставте свої значення з Firebase Console
-  apiKey: '', authDomain: '', databaseURL: '', projectId: '', appId: '',
-};
-const BOT_APP_URL = ''; // напр. 'https://t.me/your_bot/tanks' — для запрошень друга
+// значення беруться з config.js у корені
+const CONFIG = { apiKey: SETTINGS.firebaseKey.trim(), databaseURL: SETTINGS.firebaseUrl.trim() };
+const BOT_APP_URL = SETTINGS.botLink.trim().replace(/\/$/, '');
 
 const Cloud = (() => {
   const KEY = 'b500_save';
@@ -20,7 +19,7 @@ const Cloud = (() => {
     for (const [k,v] of Object.entries(r.stars || {})) data.stars[k] = Math.max(data.stars[k] || 0, v);
   }
   function init() {
-    if (!CONFIG.apiKey || !window.firebase) return ready;
+    if (!CONFIG.apiKey || !CONFIG.databaseURL || !window.firebase) return ready;
     ready = (async () => {
       try {
         if (!firebase.apps.length) firebase.initializeApp(CONFIG);
