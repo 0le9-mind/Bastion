@@ -1,0 +1,790 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Бастіон 500</title>
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;overflow:hidden;background:#000;color:#fff;font:10px/1.6 "Press Start 2P",monospace;user-select:none;-webkit-user-select:none;overscroll-behavior:none}
+[hidden]{display:none!important}
+#screen{height:var(--tg-viewport-stable-height,100%);overflow-y:auto;touch-action:pan-y;padding:16px;text-align:center;max-width:480px;margin:auto}
+h1{font-size:30px;color:#e07038;margin:20px 0}h1 em{font-style:normal;color:#50e8d8}h2{font-size:16px;color:#f0b830;margin:8px 0 16px}p{margin:10px 0}
+button,input{font:inherit;color:#fff;background:#222;border:3px solid #747474;padding:11px;cursor:pointer}
+#screen>button,input{display:block;width:100%;margin:8px 0;text-align:center}
+button.on{border-color:#f0b830}button:disabled{opacity:.4}
+.row{display:flex;gap:6px;justify-content:center;align-items:center;margin:8px 0}.row button{font-size:8px;padding:10px 8px}
+.grid{display:grid;grid-template-columns:repeat(5,1fr);gap:5px}.grid button{padding:8px 0;height:46px}.grid small{display:block;color:#f0b830;font-size:7px}
+.sw{width:40px;height:40px}
+.ed{display:grid;grid-template-columns:repeat(13,1fr);gap:1px;background:#444;aspect-ratio:1;touch-action:none}
+ol{text-align:left;padding-left:32px}.me{color:#f0b830}table{margin:12px auto}td{padding:4px 6px;text-align:left}.stars{font-size:24px;color:#f0b830}
+#game{height:var(--tg-viewport-stable-height,100%);display:flex;flex-direction:column;align-items:center;touch-action:none}
+.bar{display:flex;gap:8px;padding:4px}.bar button{padding:6px 14px}
+.crt{position:relative;width:min(100vw,calc((100vh - 230px)*4/3),760px);aspect-ratio:296/224}
+canvas{width:100%;height:100%;image-rendering:pixelated;display:block}
+body.scan .crt::after{content:"";position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(transparent 0 2px,#0005 2px 3px)}
+.pads{flex:1;width:100%;max-width:560px;display:flex;flex-direction:column;justify-content:center}
+.pad{display:flex;justify-content:space-between;align-items:center;padding:4px 20px}.pad.second{display:none}
+.dpad{width:144px;height:144px;display:grid;grid-template:repeat(3,1fr)/repeat(3,1fr);touch-action:none}
+.dpad span{display:grid;place-items:center;background:#333;border:2px solid #777;font-size:16px}
+.dpad span:nth-child(1){grid-area:1/2}.dpad span:nth-child(2){grid-area:2/3}.dpad span:nth-child(3){grid-area:3/2}.dpad span:nth-child(4){grid-area:2/1}
+.dpad[data-d="0"] span:nth-child(1),.dpad[data-d="1"] span:nth-child(2),.dpad[data-d="2"] span:nth-child(3),.dpad[data-d="3"] span:nth-child(4){background:#888}
+.fire{width:92px;height:92px;border-radius:50%;background:#a02820;font-size:9px;padding:0;touch-action:none}
+.duo .dpad{width:105px;height:105px}.duo .fire{width:72px;height:72px}.duo .pad.second{display:flex;flex-direction:row-reverse}
+.duo .crt{width:min(100vw,calc((100vh - 290px)*4/3))}
+@media (pointer:fine){.pads{display:none}.crt{width:min(100vw,calc((100vh - 60px)*4/3),900px)}}
+@media (orientation:landscape) and (pointer:coarse){.pads{position:fixed;bottom:4px;left:0;max-width:none}.pad{padding:4px 8px}.dpad{width:110px;height:110px}.crt{width:calc((100vh - 50px)*4/3)}}
+</style>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+</head>
+<body>
+<main id="screen"></main>
+<section id="game" hidden>
+  <div class="bar"><button id="quit">☰</button><button id="pause">⏸</button><button id="mute">🔊</button></div>
+  <div class="crt"><canvas id="cv" width="296" height="224"></canvas></div>
+  <div class="pads">
+    <div class="pad" data-p="0"><div class="dpad"><span>▲</span><span>▶</span><span>▼</span><span>◀</span></div><button class="fire">ВОГОНЬ</button></div>
+    <div class="pad second" data-p="1"><div class="dpad"><span>▲</span><span>▶</span><span>▼</span><span>◀</span></div><button class="fire">ВОГОНЬ</button></div>
+  </div>
+</section>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script>
+// НАЛАШТУВАННЯ: вставте свої значення між лапками. Більше нічого міняти не треба.
+const SETTINGS = {
+  // 1. Посилання на базу (Firebase → Realtime Database)
+  //    приклад: 'https://my-game-default-rtdb.europe-west1.firebasedatabase.app'
+  firebaseUrl: '',
+
+  // 2. Ключ (Firebase → ⚙ Project settings → Web API Key)
+  firebaseKey: '',
+
+  // 3. Посилання на гру в боті, приклад: 'https://t.me/my_bot/tanks'
+  botLink: '',
+};
+</script>
+<script>
+/* Звуки синтезуються Web Audio API, без файлів */
+const Sfx = (() => {
+  let ctx, master, hum, humGain, muted = localStorage.getItem('b500_mute') === '1';
+  function init() {
+    if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return; }
+    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+    ctx = new AC(); master = ctx.createGain(); master.gain.value = muted ? 0 : .5; master.connect(ctx.destination);
+    hum = ctx.createOscillator(); humGain = ctx.createGain(); hum.type = 'triangle';
+    hum.frequency.value = 55; humGain.gain.value = 0; hum.connect(humGain).connect(master); hum.start();
+  }
+  function tone(f1, f2, dur, type = 'square', vol = .2, at = 0) {
+    if (!ctx) return; const t = ctx.currentTime + at, o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = type; o.frequency.setValueAtTime(f1, t); o.frequency.exponentialRampToValueAtTime(Math.max(20, f2), t + dur);
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.001, t + dur);
+    o.connect(g).connect(master); o.start(t); o.stop(t + dur);
+  }
+  function noise(dur, vol, cut) {
+    if (!ctx) return; const n = Math.floor(ctx.sampleRate * dur), b = ctx.createBuffer(1, n, ctx.sampleRate), d = b.getChannelData(0);
+    for (let i = 0; i < n; i++) d[i] = (Math.random()*2-1) * (1 - i/n);
+    const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    s.buffer = b; f.type = 'lowpass'; f.frequency.value = cut; g.gain.value = vol; s.connect(f).connect(g).connect(master); s.start();
+  }
+  const seq = (notes, step, type) => notes.forEach((f,i) => tone(f, f, step*1.3, type, .16, i*step));
+  const bank = {
+    shot: () => tone(700, 160, .09), ricochet: () => tone(1800, 900, .06, 'triangle', .2),
+    brick: () => noise(.08, .35, 1800), boom: () => noise(.3, .7, 900),
+    base: () => { noise(.9, 1, 600); tone(220, 30, .9, 'sawtooth', .3); },
+    bonus: () => seq([660,880,1320], .06), appear: () => seq([440,554], .08, 'triangle'),
+    win: () => seq([523,659,784,1047,784,1047], .11), over: () => seq([392,330,262,196,131], .18, 'sawtooth'),
+  };
+  return {
+    init, play: n => { if (!muted && bank[n]) bank[n](); },
+    engine(state) { // 0 тиша, 1 холостий, 2 рух
+      if (!ctx) return; humGain.gain.setTargetAtTime([0,.05,.11][state], ctx.currentTime, .03);
+      hum.frequency.setTargetAtTime(state === 2 ? 88 : 52, ctx.currentTime, .03);
+    },
+    get muted() { return muted; },
+    toggle() { muted = !muted; localStorage.setItem('b500_mute', muted ? '1' : '0'); if (master) master.gain.value = muted ? 0 : .5; return muted; },
+  };
+})();
+</script>
+<script>
+/* 35 авторських карт + детермінований генератор 36–500.
+   Символи: . пусто, B цегла, S сталь, W вода, F кущі, I лід. Тайл = 16px, поле 13x13. */
+(function (root) {
+  // Кожна карта: 11 рядків (ряди 1–11), 7 лівих колонок; права половина — дзеркало.
+  const HAND = [
+ "......./BBB..../..B..F./..B.FFF/.....F./SS...../...BB../..BB.../.BB..BB/.....B./..B....",
+ "...B.../..BBB../.BB.BB./BB...BB/....S../WW...../....S../BB...BB/.BB.BB./..B..../.......",
+ "......./FFFF.../F..F.B./F.SF.B./F..F.BB/FFFF.../.....WW/.BBBB../....B../.S..B../.......",
+ "......./BBBBB../......./..BBBBB/......./SSS..../......./..BBBSS/......./BBBB.../.......",
+ "......./IIII.../IBBI..S/IBBI.../IIII.FF/.....FF/..IIII./..IBBI./..IIII./S....../.......",
+ "....W../.BB.W../.BB..../....BBB/WWW..../......S/...WWW./BB...../BB..BB./....BB./.......",
+ "......./S.B.B.B/......./.B.B.B./......./B.S.S.B/......./.B.B.B./......./B.B.B../.......",
+ "......./....BBB/...BF../..BF.../.BF..SS/BF...../.BF..../..BF..W/...BF.W/....B../.......",
+  ];
+  function rnd(seed) {
+    let a = seed >>> 0;
+    return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  }
+  const mirror = h => h + h.slice(0, 6).split('').reverse().join('');
+  const blank = () => Array.from({ length: 13 }, () => Array(13).fill('.'));
+  const SPAWNS = [[0,0],[6,0],[12,0]], PLAYERS = [[4,12],[8,12]], BASE = [6,12];
+
+  function finalize(g) {
+    for (const [x,y] of SPAWNS) g[y][x] = '.';
+    for (const [x,y] of PLAYERS) { g[y][x] = '.'; g[y-1][x] = '.'; }
+    for (const [x,y] of [[5,12],[5,11],[6,11],[7,11],[7,12]]) g[y][x] = '.'; // кільце штабу малює гра
+    g[BASE[1]][BASE[0]] = '.';
+    // прохідність: від кожного спавну ворога має існувати шлях (цегла руйнується)
+    for (const [sx,sy] of SPAWNS) {
+      if (reach(g, sx, sy)) continue;
+      let x = sx, y = sy;
+      while (y < 10) { y++; if ('SW'.includes(g[y][x])) g[y][x] = 'B'; }
+      while (x !== 6) { x += x < 6 ? 1 : -1; if ('SW'.includes(g[y][x])) g[y][x] = 'B'; }
+      if ('SW'.includes(g[11][6])) g[11][6] = 'B';
+    }
+    return g.map(r => r.join(''));
+  }
+  function reach(g, sx, sy) {
+    const seen = new Set([sy*13+sx]), q = [[sx,sy]];
+    while (q.length) {
+      const [x,y] = q.pop();
+      if (x === 6 && y === 11) return true;
+      for (const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+        const a = x+dx, b = y+dy;
+        if (a<0||b<0||a>12||b>12||seen.has(b*13+a)||'SW'.includes(g[b][a])) continue;
+        seen.add(b*13+a); q.push([a,b]);
+      }
+    }
+    return false;
+  }
+  function generate(n) {
+    const r = rnd(n * 2654435761), g = blank(), hard = Math.min(1, n / 500);
+    const pick = () => { const v = r();
+      const st = .07 + .12*hard, wa = st + .10, bu = wa + .13, ic = bu + .08;
+      return v < st ? 'S' : v < wa ? 'W' : v < bu ? 'F' : v < ic ? 'I' : 'B'; };
+    const shapes = 16 + Math.floor(r()*8);
+    for (let i = 0; i < shapes; i++) {
+      const t = pick(), x = Math.floor(r()*7), y = 1 + Math.floor(r()*10), vert = r() < .5;
+      const len = 1 + Math.floor(r() * (t === 'B' ? 4 : 3));
+      for (let k = 0; k < len; k++) {
+        const a = vert ? x : x+k, b = vert ? y+k : y;
+        if (a < 7 && b < 12) { g[b][a] = t; g[b][12-a] = t; }
+      }
+    }
+    return finalize(g);
+  }
+  function hand(n) {
+    const g = blank(), count = HAND.length;
+    if (n <= count) HAND[n-1].split('/').forEach((row,i) => {
+      g[i+1] = mirror(row.padEnd(7,'.').slice(0,7)).split(''); });
+    return finalize(g);
+  }
+  /* 9–35: авторські композиції з мотивів (лінії, блоки) — кожна задана вручну */
+  const MOTIF = [ // [тип, x, y, ширина, висота] у лівій половині
+   "B1122 B4142 S0601 B1822 B4842","W0551 B1232 B1832 S3411","F1355 B0261 B0961 S5512",
+   "I0279 B2323 B2723 S6511","S2211 S4411 S2611 S4811 B1191 B0551","B1119 B3319 W5512 F0521",
+   "W2213 W2713 B4221 B4821 S6412","F0231 F0831 B3171 S5311 S5711","B0271 B1471 B0671 B1871 S3411",
+   "I1151 B2222 W4513 S0711","S1513 S5311 B1213 B1913 F4522","W0331 W4431 B1532 B2132 S6711",
+   "B2129 S0511 S4511 F5112","F0177 B2224 B5612 S6311","I0171 I0971 B1324 B4324 S3612",
+   "W1141 W1841 B2423 S5411 F0432","B1116 B3516 B5116 S0811 S6411","S0231 S4231 B1451 B1751 W6512",
+   "F2292 B1113 B4713 S3511","B0311 B1411 B2511 B3611 B4711 S5311 W0811","W5151 B1223 B1723 S0611 S3611",
+   "I2288 S2311 S4711 B1116","B1151 B1351 B1751 B1951 S0511 S6511","F0522 F3252 F3752 B1122 S5512",
+   "S0431 B4421 W0631 B1122 B1822 F6412","B2115 B4615 W0512 S3311 S3811","S1111 S3311 S5511 B0751 B2921 W6213",
+  ];
+  function motif(n) {
+    const g = blank();
+    for (const m of MOTIF[n-9].split(' ')) {
+      const t = m[0], [x,y,w,h] = m.slice(1).split('').map(Number);
+      for (let b = y; b < Math.min(12, y+h); b++) for (let a = x; a < Math.min(7, x+w); a++) { g[b][a] = t; g[b][12-a] = t; }
+    }
+    return finalize(g);
+  }
+  const Levels = { count: 500, SPAWNS, PLAYERS, BASE, rnd, reach,
+    get(n) { n = Math.max(1, Math.min(500, n|0)); return n <= 8 ? hand(n) : n <= 35 ? motif(n) : generate(n); },
+    enemies(n) { // 20 ворогів; частка складних росте з рівнем
+      const r = rnd(n * 7919), k = Math.min(1, (n-1)/120), out = [];
+      for (let i = 0; i < 20; i++) { const v = r();
+        out.push(v < .12+.2*k ? 2 : v < .25+.4*k ? 3 : v < .45+.45*k ? 1 : 0); }
+      return out;
+    } };
+  root.Levels = Levels;
+  if (typeof module !== 'undefined') module.exports = Levels;
+})(typeof window !== 'undefined' ? window : globalThis);
+</script>
+<script>
+/* Firebase (анонімний вхід + Realtime Database). localStorage — основне сховище, хмара — синхронізація. */
+// значення беруться з config.js у корені
+const CONFIG = { apiKey: SETTINGS.firebaseKey.trim(), databaseURL: SETTINGS.firebaseUrl.trim() };
+const BOT_APP_URL = SETTINGS.botLink.trim().replace(/\/$/, '');
+
+const Cloud = (() => {
+  const KEY = 'b500_save';
+  const fresh = () => ({ level:1, best:0, stars:{}, skin:0, scanlines:false, dirty:false });
+  let data = fresh(), db = null, uid = null, ready = Promise.resolve(false);
+  try { data = Object.assign(fresh(), JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) {}
+  const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) {} };
+  const tgUser = () => window.Telegram?.WebApp?.initDataUnsafe?.user;
+  const name = () => String(tgUser()?.first_name || 'Гравець').slice(0, 24);
+  const starsTotal = () => Object.values(data.stars).reduce((a,b) => a+b, 0);
+
+  function merge(r) {
+    if (!r) return;
+    data.level = Math.max(data.level, r.level || 1); data.best = Math.max(data.best, r.best || 0);
+    for (const [k,v] of Object.entries(r.stars || {})) data.stars[k] = Math.max(data.stars[k] || 0, v);
+  }
+  function init() {
+    if (!CONFIG.apiKey || !CONFIG.databaseURL || !window.firebase) return ready;
+    ready = (async () => {
+      try {
+        if (!firebase.apps.length) firebase.initializeApp(CONFIG);
+        uid = (await firebase.auth().signInAnonymously()).user.uid; db = firebase.database();
+        const snap = await db.ref('users/'+uid).get();
+        const v = snap.val(); if (v) merge(JSON.parse(v.save));
+        persist(); flush(); return true;
+      } catch (e) { console.warn('Firebase:', e.message); return false; }
+    })();
+    return ready;
+  }
+  async function flush() {
+    if (!db || !data.dirty || !navigator.onLine) return;
+    try {
+      data.dirty = false;
+      await db.ref('users/'+uid).set({ save: JSON.stringify({ level:data.level, best:data.best, stars:data.stars }) });
+      if (data.best > 0) await db.ref('leaderboard/'+uid).set({ name:name(), score:data.best, level:data.level });
+    } catch (e) { data.dirty = true; console.warn('sync:', e.message); }
+    persist();
+  }
+  window.addEventListener('online', () => { if (!db) init(); else flush(); });
+  return {
+    init, data, starsTotal, persist,
+    save() { data.dirty = true; persist(); flush(); },
+    async top() {
+      if (!(await ready)) return null;
+      const s = await db.ref('leaderboard').orderByChild('score').limitToLast(20).get(), a = [];
+      s.forEach(c => { a.push({ ...c.val(), me:c.key === uid }); });
+      return a.reverse();
+    },
+    get db() { return db; }, get uid() { return uid; }, get ready() { return ready; },
+  };
+})();
+</script>
+<script>
+/* Ядро гри: фіксований крок 60 Гц, поле 208x208, рельєф — сітка 52x52 (клітинка 4px) */
+const Game = (() => {
+  const N = 52, FIELD = 208, OX = 8, OY = 8, STEP = 1000/60;
+  const DIR = [[0,-1],[1,0],[0,1],[-1,0]];
+  const KIND = { '.':0, B:1, S:2, W:3, F:4, I:5 };
+  const ENEMY = [ // швидкість, куля, hp, очки, колір
+    { sp:.5, bs:2, hp:1, pts:100, col:'#b8b8c8' }, { sp:1.05, bs:2.5, hp:1, pts:200, col:'#e86ca0' },
+    { sp:.45, bs:2, hp:4, pts:400, col:'#40b060' }, { sp:.65, bs:4, hp:1, pts:300, col:'#c07838' } ];
+  const ARMOR = ['#b8b8c8','#e0c040','#70d0a0','#40b060'];
+  const SKINS = [ { name:'Бурштин', col:'#f0b830', need:0 }, { name:'Лазур', col:'#40c8f0', need:15 },
+    { name:'Рубін', col:'#f05050', need:45 }, { name:'Аметист', col:'#b070f0', need:100 }, { name:'Перлина', col:'#f8f8f8', need:250 } ];
+  const BONUS = ['star','bomb','spade','clock','helmet','life'];
+
+  let ctx, cv, layer, lctx, grid = new Uint8Array(N*N), S = null, raf = 0, last = 0, acc = 0;
+  let paused = false, onEnd = () => {}, remote = null, netTick = null, dirty = true, gridVer = 0;
+  const inputs = [ { dir:-1, fire:false }, { dir:-1, fire:false } ];
+  let events = [], skin = 0;
+
+  const emit = n => { Sfx.play(n); events.push(n); };
+  const touched = () => { dirty = true; gridVer++; };
+  const setCell = (x,y,v) => { if (x>=0&&y>=0&&x<N&&y<N) grid[y*N+x] = v; };
+  const fill = (tx,ty,v) => { for (let y=0;y<4;y++) for (let x=0;x<4;x++) setCell(tx*4+x, ty*4+y, v); };
+  const fort = v => { for (const [x,y] of [[5,12],[5,11],[6,11],[7,11],[7,12]]) fill(x,y,0);
+    for (let y=44;y<52;y++) for (let x=20;x<32;x++) if (!(x>=24&&x<28&&y>=48)) setCell(x,y,v); touched(); };
+
+  function load(map) {
+    grid.fill(0);
+    map.forEach((row,y) => [...row].forEach((c,x) => fill(x,y,KIND[c]||0)));
+    fort(1);
+  }
+  function makePlayer(i, keep) {
+    const [tx,ty] = Levels.PLAYERS[i];
+    return { x:tx*16, y:ty*16, dir:0, p:i, lives:keep?keep.lives:3, rank:keep?keep.rank:0, shield:180, cool:0, slide:0, dead:0, stun:0, moving:false };
+  }
+  function start(opt) {
+    const two = !!opt.two;
+    load(opt.map || Levels.get(opt.level));
+    S = { level:opt.level, custom:!!opt.map, two, queue:Levels.enemies(opt.level), foes:[], bullets:[], booms:[], bonus:null,
+      spawnT:30, spawnI:0, freeze:0, spade:0, baseAlive:true, over:0, win:0, done:false, t:0, spawned:0,
+      score:opt.carry ? opt.carry.score : 0, kills:[[0,0,0,0],[0,0,0,0]], players:[] };
+    for (let i = 0; i < (two?2:1); i++) S.players.push(makePlayer(i, opt.carry && opt.carry.players[i]));
+    inputs.forEach(i => { i.dir = -1; i.fire = false; });
+    remote = null; run();
+  }
+
+  /* --- зіткнення --- */
+  function solidAt(x,y) { if (x<0||y<0||x>=N||y>=N) return true; const c = grid[y*N+x]; return c===1||c===2||c===3; }
+  const hit = (a,b,s=16) => a.x < b.x+s && a.x+s > b.x && a.y < b.y+s && a.y+s > b.y;
+  const tanks = () => S.players.filter(p => !p.dead && p.lives >= 0).concat(S.foes.filter(f => !f.appear));
+  function blocked(t, x, y) {
+    if (x<0||y<0||x>FIELD-16||y>FIELD-16) return true;
+    for (let cy = Math.floor(y/4); cy <= Math.floor((y+15.9)/4); cy++)
+      for (let cx = Math.floor(x/4); cx <= Math.floor((x+15.9)/4); cx++) if (solidAt(cx,cy)) return true;
+    const me = {x,y};
+    if (hit(me, {x:96,y:192})) return true;
+    return tanks().some(o => o !== t && hit(me,o) && !hit(t,o)); // танки, що вже перетнулись, можуть роз'їхатись
+  }
+  function turn(t, d) {
+    if (d === t.dir) return;
+    if ((d&1) !== (t.dir&1)) { // вирівнювання по 8px, щоб вписуватись у проходи
+      const ax = d&1 ? 'y' : 'x', v = Math.round(t[ax]/8)*8, x = ax==='x'?v:t.x, y = ax==='y'?v:t.y;
+      if (!blocked(t,x,y)) { t.x = x; t.y = y; }
+    }
+    t.dir = d;
+  }
+  function move(t, sp) {
+    const [dx,dy] = DIR[t.dir], x = t.x+dx*sp, y = t.y+dy*sp;
+    if (blocked(t,x,y)) return false; t.x = x; t.y = y; return true;
+  }
+  const onIce = t => grid[Math.floor((t.y+8)/4)*N + Math.floor((t.x+8)/4)] === 5;
+
+  /* --- стрільба --- */
+  function fire(t, owner, speed, power, max) {
+    if (S.bullets.filter(b => b.src === t).length >= max) return false;
+    const [dx,dy] = DIR[t.dir];
+    S.bullets.push({ x:t.x+8+dx*6, y:t.y+8+dy*6, dir:t.dir, sp:speed, owner, power, src:t });
+    return true;
+  }
+  const boom = (x,y,big) => S.booms.push({ x, y, t:0, big });
+  function hitTerrain(b) {
+    const [dx,dy] = DIR[b.dir];
+    const cx = Math.floor((b.x+dx*2)/4), cy = Math.floor((b.y+dy*2)/4);
+    const mid = Math.round((dx ? b.y : b.x)/4);
+    let found = false;
+    for (let k = -2; k < 2; k++) { const x = dx ? cx : mid+k, y = dx ? mid+k : cy;
+      if (x>=0&&y>=0&&x<N&&y<N && (grid[y*N+x]===1||grid[y*N+x]===2)) found = true; }
+    if (!found) return false;
+    let broke = false;
+    for (let depth = 0; depth < (b.power?2:1); depth++) for (let k = -2; k < 2; k++) {
+      const x = dx ? cx+dx*depth : mid+k, y = dx ? mid+k : cy+dy*depth;
+      if (x<0||y<0||x>=N||y>=N) continue;
+      const c = grid[y*N+x];
+      if (c===1 || (c===2 && b.power)) { grid[y*N+x] = 0; broke = true; }
+    }
+    if (broke) touched();
+    if (b.owner >= 0) emit(broke ? 'brick' : 'ricochet');
+    return true;
+  }
+  function killFoe(f, by) {
+    S.foes.splice(S.foes.indexOf(f), 1); boom(f.x+8,f.y+8,true); emit('boom');
+    if (by >= 0) { S.kills[by][f.type]++; S.score += ENEMY[f.type].pts; }
+  }
+  function hurtPlayer(p) {
+    if (p.shield > 0) return;
+    boom(p.x+8,p.y+8,true); emit('boom'); p.lives--; p.rank = 0; p.dead = 90;
+  }
+  function loseBase() { S.baseAlive = false; boom(104,200,true); emit('base'); }
+
+  function dropBonus() {
+    const r = () => 16 + Math.floor(Math.random()*11)*16;
+    S.bonus = { x:r(), y:r(), type:BONUS[Math.floor(Math.random()*BONUS.length)], t:900 };
+    emit('appear');
+  }
+  function take(p, type) {
+    emit('bonus'); S.score += 500;
+    if (type==='star') p.rank = Math.min(3, p.rank+1);
+    if (type==='life') p.lives++;
+    if (type==='helmet') p.shield = 600;
+    if (type==='clock') S.freeze = 600;
+    if (type==='spade') { S.spade = 1200; fort(2); }
+    if (type==='bomb') S.foes.filter(f => !f.appear).forEach(f => killFoe(f, p.p));
+  }
+
+  /* --- крок симуляції --- */
+  function update() {
+    S.t++;
+    S.booms = S.booms.filter(e => ++e.t < (e.big?24:10));
+    if (S.done) return;
+    if (S.over) { if (--S.over === 0) finish(false); return; }
+    // поява ворогів
+    const maxOn = S.two ? 6 : 4;
+    if (S.queue.length && S.foes.length < maxOn && --S.spawnT <= 0) {
+      const [tx,ty] = Levels.SPAWNS[S.spawnI++ % 3], pos = {x:tx*16,y:ty*16};
+      if (!tanks().some(o => hit(pos,o))) {
+        const type = S.queue.shift(); S.spawned++;
+        S.foes.push({ ...pos, type, dir:2, hp:ENEMY[type].hp, appear:60, think:0, cool:40, flash:[4,11,18].includes(S.spawned) });
+      }
+      S.spawnT = Math.max(60, 180 - S.level);
+    }
+    if (S.freeze) S.freeze--;
+    if (S.spade && --S.spade === 0) fort(1);
+    let engine = 1;
+    for (const p of S.players) {
+      if (p.lives < 0) continue;
+      if (p.dead) { if (--p.dead === 0 && p.lives >= 0) Object.assign(p, makePlayer(p.p, p)); continue; }
+      const inp = inputs[p.p];
+      if (p.shield) p.shield--; if (p.cool) p.cool--;
+      if (p.stun) { p.stun--; } else {
+        p.moving = inp.dir >= 0;
+        if (p.moving) { turn(p, inp.dir); move(p, .75); if (onIce(p)) p.slide = 24; engine = 2; }
+        else if (p.slide > 0 && onIce(p)) { p.slide--; move(p, .75); }
+      }
+      if (inp.fire && !p.cool && fire(p, p.p, p.rank?4:2, p.rank>=3, p.rank>=2?2:1)) { p.cool = p.rank>=2?10:18; emit('shot'); }
+      if (S.bonus && hit(p, S.bonus)) { const t = S.bonus.type; S.bonus = null; take(p, t); }
+    }
+    Sfx.engine(engine);
+    // ШІ: випадкові повороти з тяжінням до штабу
+    for (const f of S.foes) {
+      if (f.appear) { f.appear--; continue; }
+      if (S.freeze) continue;
+      const E = ENEMY[f.type];
+      const free = move(f, E.sp);
+      if (--f.think <= 0 || (!free && Math.random() < .12)) {
+        const v = Math.random();
+        let d = v < .3 ? (f.y < 176 ? 2 : (f.x < 96 ? 1 : 3)) : v < .45 ? (f.x < 96 ? 1 : 3) : Math.floor(Math.random()*4);
+        turn(f, d); f.think = 30 + Math.random()*90;
+      }
+      if (f.cool) f.cool--; else if (Math.random() < .035) { if (fire(f, -1, E.bs, false, 1)) f.cool = 30; }
+    }
+    // кулі — двома підкроками, щоб швидкі не пролітали крізь перешкоди
+    for (let s = 0; s < 2; s++) for (const b of [...S.bullets]) {
+      if (b.gone) continue;
+      b.x += DIR[b.dir][0]*b.sp/2; b.y += DIR[b.dir][1]*b.sp/2;
+      const gone = () => { b.gone = true; boom(b.x,b.y,false); };
+      if (b.x<0||b.y<0||b.x>FIELD||b.y>FIELD) { gone(); if (b.owner>=0) emit('ricochet'); continue; }
+      if (hitTerrain(b)) { gone(); continue; }
+      if (S.baseAlive && b.x>96&&b.x<112&&b.y>192) { gone(); loseBase(); continue; }
+      const o = S.bullets.find(o => o!==b && !o.gone && (o.owner<0)!==(b.owner<0) && Math.abs(o.x-b.x)<5 && Math.abs(o.y-b.y)<5);
+      if (o) { o.gone = b.gone = true; continue; }
+      const inside = t => b.x>t.x && b.x<t.x+16 && b.y>t.y && b.y<t.y+16;
+      if (b.owner >= 0) {
+        const f = S.foes.find(f => !f.appear && inside(f));
+        if (f) { gone(); if (f.flash) { f.flash = false; dropBonus(); }
+          if (--f.hp <= 0) killFoe(f, b.owner); else emit('ricochet'); continue; }
+        const mate = S.players.find(p => p.p!==b.owner && !p.dead && p.lives>=0 && inside(p));
+        if (mate) { gone(); if (!mate.shield) mate.stun = 90; }
+      } else {
+        const p = S.players.find(p => !p.dead && p.lives>=0 && inside(p));
+        if (p) { gone(); hurtPlayer(p); }
+      }
+    }
+    S.bullets = S.bullets.filter(b => !b.gone);
+    if (S.bonus && --S.bonus.t <= 0) S.bonus = null;
+    if (!S.baseAlive || S.players.every(p => p.lives < 0)) { S.over = 120; Sfx.engine(0); }
+    else if (!S.queue.length && !S.foes.length) { if (++S.win > 180) finish(true); }
+  }
+  function finish(won) {
+    if (S.done) return; S.done = true; Sfx.engine(0); emit(won?'win':'over');
+    onEnd(result(won));
+  }
+  const result = won => ({ won, level:S.level, custom:S.custom, two:S.two, score:S.score, kills:S.kills,
+    stars: !won ? 0 : S.players[0].lives >= 3 ? 3 : S.players[0].lives >= 1 ? 2 : 1,
+    players: S.players.map(p => ({ lives:Math.max(0,p.lives), rank:p.lives<0?0:p.rank })) });
+
+  /* --- малювання (власні спрайти) --- */
+  const R = (c,x,y,w,h,col) => { c.fillStyle = col; c.fillRect(x,y,w,h); };
+  function paintGrid() {
+    lctx.clearRect(0,0,FIELD,FIELD);
+    for (let y=0;y<N;y++) for (let x=0;x<N;x++) {
+      const v = grid[y*N+x], px = x*4, py = y*4;
+      if (v===1) { R(lctx,px,py,4,4,'#a84820'); R(lctx,px,py+3,4,1,'#501808'); R(lctx,px+(y&1?1:3),py,1,3,'#e08850'); }
+      if (v===2) { R(lctx,px,py,4,4,'#9098a0'); R(lctx,px,py,3,1,'#e8f0f8'); R(lctx,px+3,py+1,1,3,'#505860'); }
+      if (v===5) { R(lctx,px,py,4,4,'#a8d8e8'); if ((x+y)%3===0) R(lctx,px+1,py+1,2,1,'#fff'); }
+    }
+    dirty = false;
+  }
+  function drawCells(c, v, fn) { for (let i=0;i<N*N;i++) if (grid[i]===v) fn(c, (i%N)*4, Math.floor(i/N)*4); }
+  function drawTank(x, y, dir, col, frame, heavy) {
+    ctx.save(); ctx.translate(Math.round(x)+8, Math.round(y)+8); ctx.rotate(dir*Math.PI/2);
+    for (const sx of [-7,4]) { R(ctx,sx,-6,3,13,'#404048'); for (let i=0;i<6;i++) R(ctx,sx,-6+((i*2+frame)%12),3,1,'#a0a0a8'); }
+    ctx.fillStyle = col; ctx.beginPath(); // шестикутний корпус
+    ctx.moveTo(-3,-6); ctx.lineTo(3,-6); ctx.lineTo(5,-1); ctx.lineTo(4,6); ctx.lineTo(-4,6); ctx.lineTo(-5,-1); ctx.fill();
+    R(ctx,-2,-1,4,5,'#0005'); R(ctx,-1,-8,2,8,col); R(ctx,-1,0,2,2,'#fff');
+    if (heavy) { R(ctx,-5,4,10,2,'#0008'); R(ctx,-2,-8,4,2,col); }
+    ctx.restore();
+  }
+  function drawIcon(type, x, y) {
+    ctx.fillStyle = '#50e8d8'; ctx.beginPath(); ctx.arc(x+8,y+8,8,0,7); ctx.fill(); R(ctx,x+3,y+3,10,10,'#14203c');
+    ctx.fillStyle = '#ffe060'; ctx.font = '11px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText({star:'↑',bomb:'ϟ',spade:'▣',clock:'❄',helmet:'◎',life:'+'}[type], x+8, y+9);
+  }
+  function render() {
+    if (!S) return;
+    R(ctx,0,0,cv.width,cv.height,'#14203c'); R(ctx,OX-2,OY-2,FIELD+4,FIELD+4,'#2a9d94'); R(ctx,OX,OY,FIELD,FIELD,'#000');
+    ctx.save(); ctx.translate(OX,OY);
+    if (dirty) paintGrid();
+    drawCells(ctx,3,(c,x,y) => { R(c,x,y,4,4,'#2038c0'); if (((x+y)/4 + (S.t>>5))%4===0) R(c,x,y+1,3,1,'#80a8ff'); });
+    ctx.drawImage(layer,0,0);
+    // штаб: кристал
+    ctx.fillStyle = S.baseAlive ? '#50e8d8' : '#555'; ctx.beginPath();
+    if (S.baseAlive) { ctx.moveTo(104,193); ctx.lineTo(111,200); ctx.lineTo(104,207); ctx.lineTo(97,200); }
+    else { ctx.moveTo(97,207); ctx.lineTo(101,200); ctx.lineTo(104,205); ctx.lineTo(108,201); ctx.lineTo(111,207); }
+    ctx.fill();
+    for (const p of S.players) if (!p.dead && p.lives>=0 && !(p.stun && S.t&8)) {
+      drawTank(p.x,p.y,p.dir, SKINS[p.p===0?skin:(skin===1?0:1)].col, p.moving?S.t>>2:0, p.rank>=3);
+      for (let i=0;i<p.rank;i++) R(ctx,p.x+1+i*3,p.y+15,2,1,'#fff');
+      if (p.shield && S.t&4) { ctx.strokeStyle = '#fff'; ctx.strokeRect(p.x-.5,p.y-.5,17,17); }
+    }
+    for (const f of S.foes) {
+      if (f.appear) { const r = 2 + (f.appear>>2)%6; R(ctx,f.x+8-r,f.y+7,r*2,2,'#fff'); R(ctx,f.x+7,f.y+8-r,2,r*2,'#fff'); continue; }
+      let col = f.type===2 ? ARMOR[f.hp-1] : ENEMY[f.type].col;
+      if (f.flash && S.t&8) col = '#ff3030';
+      drawTank(f.x,f.y,f.dir,col, S.freeze?0:S.t>>2, f.type===2);
+    }
+    for (const b of S.bullets) R(ctx,Math.round(b.x)-2,Math.round(b.y)-2,4,4, b.power?'#ffe060':'#fff');
+    drawCells(ctx,4,(c,x,y) => { R(c,x,y,3,3,'#207028'); R(c,x+2,y+2,2,2,'#58b838'); });
+    if (S.bonus && S.t&16) drawIcon(S.bonus.type, S.bonus.x, S.bonus.y);
+    for (const e of S.booms) { const r = e.big ? 3+e.t/2 : 2+e.t/3;
+      ctx.fillStyle = e.t&4 ? '#ffd040' : '#ff6020'; for (let a=0;a<8;a++) R(ctx,e.x+Math.cos(a*.785)*r-2,e.y+Math.sin(a*.785)*r-2,4,4,ctx.fillStyle); }
+    if (S.over) { ctx.fillStyle = '#f04030'; ctx.font = '12px "Press Start 2P", monospace'; ctx.textAlign='center'; ctx.fillText('КІНЕЦЬ ГРИ',104,104); }
+    ctx.restore(); hud();
+  }
+  function hud() {
+    const x = 226; ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.font = '8px "Press Start 2P", monospace';
+    const text = (t,y,c) => { ctx.fillStyle = c; ctx.fillText(t,x,y); };
+    text('СЕКТОР',12,'#50e8d8'); text(String(S.level),24,'#fff');
+    text('ВОРОГИ',48,'#50e8d8'); text(String(S.queue.length + S.foes.length),60,'#fff');
+    R(ctx,x,72,60,4,'#05080f'); R(ctx,x,72,(S.queue.length + S.foes.length)*3,4,'#e07038');
+    S.players.forEach((p,i) => { text((i+1)+'P',100+i*30,'#f0b830'); text('♥'+Math.max(0,p.lives),112+i*30,'#fff'); });
+    text('ОЧКИ',184,'#50e8d8'); text(String(S.score),196,'#fff');
+  }
+
+  /* --- цикл --- */
+  function frame(now) {
+    raf = requestAnimationFrame(frame);
+    acc += Math.min(100, now - last); last = now;
+    while (acc >= STEP) {
+      acc -= STEP;
+      if (remote) { if (S) { S.t++; S.booms = S.booms.filter(e => ++e.t < (e.big?24:10)); } }
+      else if (!paused) update();
+      if (netTick && !paused) netTick();
+    }
+    render();
+  }
+  function run() { cancelAnimationFrame(raf); paused = false; acc = 0; last = performance.now(); dirty = true; raf = requestAnimationFrame(frame); }
+  function stop() { cancelAnimationFrame(raf); Sfx.engine(0); netTick = null; S = null; }
+
+  /* --- мережа: хост віддає знімки, гість лише малює --- */
+  function snapshot() {
+    if (!S) return null;
+    const o = { ...S, queue:S.queue.length, bullets:S.bullets.map(({src,...b}) => b), ev:events, gv:gridVer };
+    events = []; return JSON.stringify(o);
+  }
+  function applySnapshot(json) {
+    const o = JSON.parse(json); o.queue = Array(o.queue).fill(0);
+    const first = !S; S = o; o.ev.forEach(n => Sfx.play(n));
+    remote = true; if (first) run();
+    if (o.done) onEnd(result(o.players.some(p=>p.lives>=0) && o.baseAlive));
+  }
+  function init(canvas) {
+    cv = canvas; ctx = cv.getContext('2d'); ctx.imageSmoothingEnabled = false;
+    layer = document.createElement('canvas'); layer.width = layer.height = FIELD; lctx = layer.getContext('2d');
+  }
+  return { init, start, stop, inputs, SKINS, snapshot, applySnapshot,
+    gridString: () => grid.join(''), setGrid: s => { grid.set([...s].map(Number)); dirty = true; },
+    get gridVer() { return gridVer; }, get state() { return S; },
+    set onEnd(f) { onEnd = f; }, set netTick(f) { netTick = f; }, set skin(v) { skin = v; },
+    set paused(v) { paused = v; if (v) Sfx.engine(0); }, get paused() { return paused; },
+    joinRemote() { stop(); remote = true; },
+    _update: update };
+})();
+</script>
+<script>
+/* Меню, керування, статистика, редактор, кооп */
+(() => {
+  const $ = s => document.querySelector(s), tg = window.Telegram?.WebApp, D = Cloud.data;
+  const screen = $('#screen'), gameBox = $('#game');
+  let carry = null, mode = { two:false }, net = null, page = 0, filter = 'all';
+
+  if (tg) { tg.ready(); tg.expand(); tg.disableVerticalSwipes?.(); tg.setHeaderColor?.('#000000'); }
+  document.addEventListener('touchmove', e => { if (!e.target.closest('#screen')) e.preventDefault(); }, { passive:false });
+  ['gesturestart','dblclick','contextmenu'].forEach(n => document.addEventListener(n, e => e.preventDefault()));
+  document.addEventListener('pointerdown', () => Sfx.init());
+  Game.init($('#cv'));
+
+  function show(html, actions = {}) {
+    gameBox.hidden = true; screen.hidden = false; screen.innerHTML = html; screen.scrollTop = 0;
+    screen.querySelectorAll('[data-a]').forEach(el => el.onclick = () => actions[el.dataset.a](el));
+  }
+  const btn = (a, t, extra='') => `<button data-a="${a}" ${extra}>${t}</button>`;
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+  function menu() {
+    leave(); Game.stop(); carry = null; mode = { two:false }; document.body.classList.remove('duo');
+    show(`<h1>БАСТІОН<br><em>500</em></h1><p>★ ${Cloud.starsTotal()} · рекорд ${D.best}</p>
+      ${btn('go','▶ РІВЕНЬ '+D.level)}${btn('lv','ВИБІР РІВНЯ')}${btn('duo','2 ГРАВЦІ (ОДИН ЕКРАН)')}${btn('inv','ЗАПРОСИТИ ДРУГА')}
+      ${btn('ed','РЕДАКТОР')}${btn('top','ЛІДЕРИ')}${btn('set','НАЛАШТУВАННЯ')}`,
+      { go:() => play(D.level), lv:() => { page = Math.floor((D.level-1)/50); levels(); },
+        duo:() => { mode = { two:true }; play(D.level); }, inv:host, ed:editor, top:leaders, set:settings });
+  }
+  function levels() {
+    let list = Array.from({length:500}, (_,i) => i+1);
+    if (filter === 'done') list = list.filter(n => D.stars[n]);
+    if (filter === 'new') list = list.filter(n => !D.stars[n]);
+    const pages = Math.max(1, Math.ceil(list.length/50)); page = Math.min(Math.max(page,0), pages-1);
+    show(`<h2>РІВНІ</h2><input id="q" type="number" min="1" max="500" placeholder="№ 1–500">${btn('find','ГРАТИ №')}
+      <div class="row">${[['all','УСІ'],['done','ПРОЙДЕНІ'],['new','НОВІ']].map(([k,t]) => btn('f',t,`data-k="${k}" class="${filter===k?'on':''}"`)).join('')}</div>
+      <div class="grid">${list.slice(page*50,page*50+50).map(n => btn('lv',`${n}<small>${'★'.repeat(D.stars[n]||0)}</small>`,`data-n="${n}"`)).join('')}</div>
+      <div class="row">${btn('prev','◀')}<span>${page+1}/${pages}</span>${btn('next','▶')}</div>${btn('back','НАЗАД')}`,
+      { find:() => { const n = +$('#q').value; if (n>=1 && n<=500) play(Math.floor(n)); },
+        f:el => { filter = el.dataset.k; page = 0; levels(); }, lv:el => play(+el.dataset.n),
+        prev:() => { page--; levels(); }, next:() => { page++; levels(); }, back:menu });
+  }
+  async function leaders() {
+    show(`<h2>ТОП-20</h2><p>Завантаження…</p>${btn('back','НАЗАД')}`, { back:menu });
+    let rows = null; try { rows = await Cloud.top(); } catch (e) {}
+    show(`<h2>ТОП-20</h2>${rows ? `<ol>${rows.map(r => `<li class="${r.me?'me':''}">${esc(r.name)} — ${+r.score} (р.${+r.level})</li>`).join('')}</ol>`
+      : `<p>Немає зв'язку з хмарою. Ваш рекорд: ${D.best}</p>`}${btn('back','НАЗАД')}`, { back:menu });
+  }
+  function settings() {
+    const stars = Cloud.starsTotal();
+    show(`<h2>НАЛАШТУВАННЯ</h2>${btn('snd','ЗВУК: '+(Sfx.muted?'ВИМК':'УВІМК'))}${btn('scan','СКАНЛАЙНИ: '+(D.scanlines?'УВІМК':'ВИМК'))}
+      <p>Скіни (маєте ★ ${stars})</p>${Game.SKINS.map((s,i) => btn('skin', `<b style="color:${s.col}">■</b> ${s.name}${stars<s.need?' 🔒★'+s.need:''}`,
+      `data-i="${i}" class="${D.skin===i?'on':''}" ${stars<s.need?'disabled':''}`)).join('')}${btn('back','НАЗАД')}`,
+      { snd:() => { Sfx.toggle(); icons(); settings(); },
+        scan:() => { D.scanlines = !D.scanlines; Cloud.persist(); apply(); settings(); },
+        skin:el => { D.skin = +el.dataset.i; Cloud.persist(); apply(); settings(); }, back:menu });
+  }
+  const apply = () => { document.body.classList.toggle('scan', D.scanlines); Game.skin = D.skin; };
+  const icons = () => { $('#mute').textContent = Sfx.muted ? '🔇' : '🔊'; };
+
+  function play(level, map) {
+    Sfx.init(); screen.hidden = true; gameBox.hidden = false;
+    document.body.classList.toggle('duo', mode.two && !net);
+    Game.start({ level, map, two:mode.two, carry });
+  }
+
+  Game.onEnd = r => {
+    const me = net?.role === 'guest' ? 1 : 0;
+    if (!r.custom && me === 0) {
+      D.best = Math.max(D.best, r.score);
+      if (r.won) { D.stars[r.level] = Math.max(D.stars[r.level]||0, r.stars); D.level = Math.max(D.level, Math.min(500, r.level+1)); }
+      Cloud.save();
+    }
+    setTimeout(() => stats(r), 900);
+  };
+  function stats(r) {
+    if (!Game.state) return;
+    const names = ['Звичайний','Швидкий','Броньований','Гарматний'], pts = [100,200,400,300];
+    const rows = names.map((n,t) => `<tr><td>${n}</td>${(r.two?[0,1]:[0]).map(p => `<td>${r.kills[p][t]}×${pts[t]}</td>`).join('')}</tr>`).join('');
+    const guest = net?.role === 'guest';
+    show(`<h2>${r.won ? (r.level===500?'ПЕРЕМОГА!':'РІВЕНЬ '+r.level+' ПРОЙДЕНО') : 'КІНЕЦЬ ГРИ'}</h2>
+      ${r.won?`<p class="stars">${'★'.repeat(r.stars)}</p>`:''}<table>${rows}</table><p>ОЧКИ: ${r.score}</p>
+      ${guest ? '<p>Чекаємо на хоста…</p>' : btn('next', r.won && r.level<500 && !r.custom ? 'ДАЛІ ▶' : 'ЩЕ РАЗ')}${btn('menu','МЕНЮ')}`,
+      { next:() => { carry = r.won && !r.custom ? { score:r.score, players:r.players.map(p => ({ lives:Math.max(1,p.lives), rank:p.rank })) } : null;
+          if (r.custom) play(1, custom); else play(r.won && r.level<500 ? r.level+1 : r.level); }, menu });
+  }
+
+  /* --- редактор --- */
+  const TYPES = ['.','B','S','W','F','I'], COL = { '.':'#000', B:'#a84820', S:'#9098a0', W:'#2038c0', F:'#207028', I:'#a8d8e8' };
+  let custom = null, brush = 'B';
+  function editor() {
+    try { custom = custom || JSON.parse(localStorage.getItem('b500_map')); } catch (e) {}
+    custom = custom || Array(13).fill('.'.repeat(13));
+    show(`<h2>РЕДАКТОР</h2><div class="row">${TYPES.map(t => btn('br','',`data-t="${t}" style="background:${COL[t]}" class="sw ${brush===t?'on':''}"`)).join('')}</div>
+      <div class="ed">${custom.join('').split('').map((c,i) => `<i data-a="c" data-i="${i}" style="background:${COL[c]}"></i>`).join('')}</div>
+      ${btn('play','▶ ГРАТИ')}${btn('clr','ОЧИСТИТИ')}${btn('back','НАЗАД')}`,
+      { br:el => { brush = el.dataset.t; editor(); },
+        c:el => { const i = +el.dataset.i, y = Math.floor(i/13), x = i%13; const row = [...custom[y]]; row[x] = brush; custom[y] = row.join('');
+          el.style.background = COL[brush]; localStorage.setItem('b500_map', JSON.stringify(custom)); },
+        clr:() => { custom = Array(13).fill('.'.repeat(13)); editor(); },
+        play:() => { const g = custom.map(r => [...r]); for (const [x,y] of [...Levels.SPAWNS, ...Levels.PLAYERS]) g[y][x] = '.';
+          for (const [x,y] of [[5,11],[6,11],[7,11],[5,12],[6,12],[7,12]]) g[y][x] = '.'; custom = g.map(r => r.join('')); carry = null; play(1, custom); },
+        back:menu });
+  }
+
+  /* --- кооп онлайн --- */
+  function leave() {
+    if (!net) return;
+    net.refs.forEach(r => r.off()); clearInterval(net.timer);
+    if (net.role === 'host') net.room.remove().catch(()=>{}); net = null; Game.netTick = null;
+  }
+  async function host() {
+    show(`<h2>КООП</h2><p>Підключення…</p>${btn('back','НАЗАД')}`, { back:menu });
+    if (!(await Cloud.init()) && !(await Cloud.ready)) return show(`<p>Для гри онлайн налаштуйте Firebase і перевірте мережу.</p>${btn('back','НАЗАД')}`, { back:menu });
+    const code = Array.from(crypto.getRandomValues(new Uint8Array(8)), b => 'abcdefghjkmnpqrstuvwxyz23456789'[b%31]).join('');
+    const room = Cloud.db.ref('rooms/'+code);
+    await room.child('host').set(Cloud.uid); room.onDisconnect().remove();
+    const guestRef = room.child('guest');
+    net = { role:'host', room, refs:[guestRef] };
+    const link = BOT_APP_URL ? `${BOT_APP_URL}?startapp=${code}` : `${location.origin}${location.pathname}?room=${code}`;
+    show(`<h2>КООП</h2><p>Код: <b>${code}</b></p>${btn('share','НАДІСЛАТИ ДРУГУ')}<p>Чекаємо…</p>${btn('back','НАЗАД')}`, { back:menu,
+      share:() => { const u = `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent('Захистімо бастіон разом!')}`;
+        tg?.openTelegramLink ? tg.openTelegramLink(u) : navigator.clipboard?.writeText(link); } });
+    guestRef.on('value', s => {
+      if (!s.val() || net.started) return; net.started = true; mode = { two:true }; carry = null;
+      const inRef = room.child('in'); net.refs.push(inRef);
+      inRef.on('value', v => { if (v.val()) Object.assign(Game.inputs[1], v.val()); });
+      play(D.level);
+      let n = 0, gv = -1;
+      Game.netTick = () => {
+        if (++n % 5) return; // 12 знімків/с
+        if (gv !== Game.gridVer) { gv = Game.gridVer; room.child('t').set(Game.gridString()); }
+        const s = Game.snapshot(); if (s) room.child('s').set(s);
+      };
+    });
+  }
+  async function join(code) {
+    show(`<h2>КООП</h2><p>Приєднання…</p>${btn('back','НАЗАД')}`, { back:menu });
+    try {
+      if (!(await Cloud.ready)) throw 0;
+      const room = Cloud.db.ref('rooms/'+code);
+      await room.child('guest').set(Cloud.uid);
+      const s = room.child('s'), t = room.child('t'), h = room.child('host');
+      net = { role:'guest', room, refs:[s,t,h] };
+      Game.joinRemote(); let ended = false;
+      t.on('value', v => { if (v.val()) Game.setGrid(v.val()); });
+      s.on('value', v => {
+        if (!v.val()) return; const o = JSON.parse(v.val());
+        if (o.done && ended) return;
+        if (!o.done) { ended = false; screen.hidden = true; gameBox.hidden = false; } else ended = true;
+        Game.applySnapshot(v.val());
+      });
+      h.on('value', v => { if (!v.val()) menu(); });
+      let prev = '';
+      net.timer = setInterval(() => { const j = JSON.stringify(Game.inputs[0]); if (j !== prev) { prev = j; room.child('in').set(JSON.parse(j)); } }, 50);
+    } catch (e) { show(`<p>Кімната недоступна або зайнята.</p>${btn('back','МЕНЮ')}`, { back:menu }); }
+  }
+
+  /* --- керування --- */
+  const KEYS = [ { KeyW:0, KeyD:1, KeyS:2, KeyA:3 }, { ArrowUp:0, ArrowRight:1, ArrowDown:2, ArrowLeft:3 } ];
+  const held = [[],[]];
+  const local2 = () => mode.two && !net;
+  function press(p, d, on) {
+    held[p] = held[p].filter(x => x !== d); if (on) held[p].push(d);
+    Game.inputs[p].dir = held[p].length ? held[p][held[p].length-1] : -1;
+  }
+  function key(e, on) {
+    if (e.target.tagName === 'INPUT') return;
+    let used = false;
+    KEYS.forEach((m,i) => { if (e.code in m) { press(local2()?i:0, m[e.code], on); used = true; } });
+    if (e.code === 'Space') { Game.inputs[0].fire = on; used = true; }
+    if (e.code === 'Enter') { Game.inputs[local2()?1:0].fire = on; used = true; }
+    if (on && (e.code === 'KeyP' || e.code === 'Escape') && !gameBox.hidden) pause();
+    if (used && !gameBox.hidden) e.preventDefault();
+  }
+  addEventListener('keydown', e => key(e,true)); addEventListener('keyup', e => key(e,false));
+  document.querySelectorAll('.pad').forEach(pad => {
+    const p = +pad.dataset.p, dp = pad.querySelector('.dpad'), f = pad.querySelector('.fire');
+    let cur = -1, id = null;
+    const set = d => { if (d === cur) return; if (cur >= 0) press(p,cur,false); cur = d; if (d >= 0) press(p,d,true); dp.dataset.d = d; };
+    const aim = e => { const r = dp.getBoundingClientRect(), x = e.clientX - r.left - r.width/2, y = e.clientY - r.top - r.height/2;
+      if (Math.hypot(x,y) < 10) return; set(Math.abs(x) > Math.abs(y) ? (x>0?1:3) : (y>0?2:0)); };
+    dp.addEventListener('pointerdown', e => { id = e.pointerId; dp.setPointerCapture(id); aim(e); });
+    dp.addEventListener('pointermove', e => { if (e.pointerId === id) aim(e); });
+    for (const n of ['pointerup','pointercancel']) dp.addEventListener(n, () => { id = null; set(-1); });
+    f.addEventListener('pointerdown', e => { f.setPointerCapture(e.pointerId); Game.inputs[p].fire = true; });
+    for (const n of ['pointerup','pointercancel']) f.addEventListener(n, () => Game.inputs[p].fire = false);
+  });
+  function reset() { held[0] = []; held[1] = []; Game.inputs.forEach(i => { i.dir = -1; i.fire = false; }); }
+  function pause() {
+    if (net) return; Game.paused = !Game.paused; reset();
+    $('#pause').textContent = Game.paused ? '▶' : '⏸';
+  }
+  $('#pause').onclick = pause; $('#quit').onclick = menu;
+  $('#mute').onclick = () => { Sfx.toggle(); icons(); };
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { reset(); if (!net && !gameBox.hidden && !Game.paused) pause(); Sfx.engine(0); } });
+
+  apply(); icons();
+  const code = tg?.initDataUnsafe?.start_param || new URLSearchParams(location.search).get('room');
+  Cloud.init(); menu();
+  if (code && /^[a-z0-9]{8}$/.test(code)) join(code);
+})();
+</script>
+</body>
+</html>
