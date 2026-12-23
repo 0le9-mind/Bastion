@@ -9,7 +9,7 @@
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
 html,body{height:100%;overflow:hidden;background:#000;color:#fff;font:10px/1.6 "Press Start 2P",monospace;user-select:none;-webkit-user-select:none;overscroll-behavior:none}
 [hidden]{display:none!important}
-#screen{height:var(--tg-viewport-stable-height,100%);overflow-y:auto;touch-action:pan-y;padding:16px;text-align:center;max-width:480px;margin:auto}
+#screen{overflow-wrap:anywhere;height:var(--tg-viewport-stable-height,100%);overflow-y:auto;touch-action:pan-y;padding:16px;text-align:center;max-width:480px;margin:auto}
 h1{font-size:30px;color:#e07038;margin:20px 0}h1 em{font-style:normal;color:#50e8d8}h2{font-size:16px;color:#f0b830;margin:8px 0 16px}p{margin:10px 0}
 button,input{font:inherit;color:#fff;background:#222;border:3px solid #747474;padding:11px;cursor:pointer}
 #screen>button,input{display:block;width:100%;margin:8px 0;text-align:center}
@@ -66,13 +66,13 @@ body.scan .crt::after{content:"";position:absolute;inset:0;pointer-events:none;b
 const SETTINGS = {
   // 1. Посилання на базу (Firebase → Realtime Database)
   //    приклад: 'https://my-game-default-rtdb.europe-west1.firebasedatabase.app'
-  firebaseUrl: 'https://bastion-55083-default-rtdb.europe-west1.firebasedatabase.app/',
+  firebaseUrl: 'https://bastion-55083-default-rtdb.europe-west1.firebasedatabase.app',
 
   // 2. Ключ (Firebase → ⚙ Project settings → Web API Key)
   firebaseKey: 'AIzaSyDy_l2j6D7S2QrdTIkF5HgEbwsKN1DKc1s',
 
   // 3. Посилання на гру в боті, приклад: 'https://t.me/my_bot/tanks'
-  botLink: 'http://t.me/Bast10n_UA_Bot',
+  botLink: 'https://t.me/Bast10n_UA_Bot',
 };
 </script>
 <script>
@@ -235,6 +235,16 @@ const Cloud = (() => {
   const fresh = () => ({ level:1, best:0, stars:{}, skin:0, scanlines:false, dirty:false });
   let data = fresh(), db = null, uid = null, ready = Promise.resolve(false);
   try { data = Object.assign(fresh(), JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) {}
+  let error = '', stage = '';
+  function explain(e) {
+    const m = String((e && (e.code || '') + ' ' + e.message) || e);
+    const hint = /api-key|API key/i.test(m) ? 'Неправильний ключ: скопіюйте apiKey ще раз.'
+      : /operation-not-allowed|admin-restricted|configuration-not-found/i.test(m) ? 'Увімкніть Authentication → Anonymous.'
+      : /permission.denied/i.test(m) ? 'Опублікуйте правила з database.rules.json у Realtime Database → Rules.'
+      : /referer|blocked/i.test(m) ? 'Ключ обмежений для цього сайту (Google Cloud → Credentials).'
+      : /offline|network/i.test(m) ? 'Немає з\'єднання з базою: перевірте мережу й адресу бази.' : '';
+    error = (hint ? hint + ' ' : '') + '[' + stage + ': ' + m.trim().slice(0,160) + ']';
+  }
   const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) {} };
   const tgUser = () => window.Telegram?.WebApp?.initDataUnsafe?.user;
   const name = () => String(tgUser()?.first_name || 'Гравець').slice(0, 24);
@@ -246,15 +256,19 @@ const Cloud = (() => {
     for (const [k,v] of Object.entries(r.stars || {})) data.stars[k] = Math.max(data.stars[k] || 0, v);
   }
   function init() {
-    if (!CONFIG.apiKey || !CONFIG.databaseURL || !window.firebase) return ready;
+    if (!CONFIG.apiKey || !CONFIG.databaseURL) { error = 'У SETTINGS порожній ключ або адреса бази.'; return ready; }
+    if (!window.firebase || !firebase.auth || !firebase.database) { error = 'Не завантажилися скрипти Firebase (мережа або блокувальник).'; return ready; }
     ready = (async () => {
       try {
+        error = ''; stage = 'запуск';
         if (!firebase.apps.length) firebase.initializeApp(CONFIG);
+        stage = 'вхід';
         uid = (await firebase.auth().signInAnonymously()).user.uid; db = firebase.database();
+        stage = 'база';
         const snap = await db.ref('users/'+uid).get();
         const v = snap.val(); if (v) merge(JSON.parse(v.save));
         persist(); flush(); return true;
-      } catch (e) { console.warn('Firebase:', e.message); return false; }
+      } catch (e) { explain(e); db = null; console.warn('Firebase:', e.message); return false; }
     })();
     return ready;
   }
@@ -272,11 +286,13 @@ const Cloud = (() => {
     init, data, starsTotal, persist,
     save() { data.dirty = true; persist(); flush(); },
     async top() {
-      if (!(await ready)) return null;
+      if (!(await ready) && !(await init())) return null;
+      stage = 'лідери';
       const s = await db.ref('leaderboard').orderByChild('score').limitToLast(20).get(), a = [];
       s.forEach(c => { a.push({ ...c.val(), me:c.key === uid }); });
       return a.reverse();
     },
+    explain, get error() { return error; },
     get db() { return db; }, get uid() { return uid; }, get ready() { return ready; },
   };
 })();
@@ -649,9 +665,9 @@ const Game = (() => {
   }
   async function leaders() {
     show(`<h2>ТОП-20</h2><p>Завантаження…</p>${btn('back','НАЗАД')}`, { back:menu });
-    let rows = null; try { rows = await Cloud.top(); } catch (e) {}
+    let rows = null; try { rows = await Cloud.top(); } catch (e) { Cloud.explain(e); }
     show(`<h2>ТОП-20</h2>${rows ? `<ol>${rows.map(r => `<li class="${r.me?'me':''}">${esc(r.name)} — ${+r.score} (р.${+r.level})</li>`).join('')}</ol>`
-      : `<p>Немає зв'язку з хмарою. Ваш рекорд: ${D.best}</p>`}${btn('back','НАЗАД')}`, { back:menu });
+      : `<p>Немає зв'язку з хмарою. Ваш рекорд: ${D.best}</p><p>${esc(Cloud.error)}</p>`}${btn('back','НАЗАД')}`, { back:menu });
   }
   function settings() {
     const stars = Cloud.starsTotal();
