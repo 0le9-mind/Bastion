@@ -45,13 +45,21 @@ body.scan .crt::after{content:"";position:absolute;inset:0;pointer-events:none;b
  .duo .pad[data-p="1"] .dpad{left:auto;right:6px;bottom:4px}.duo .pad[data-p="1"] .fire{right:20px;top:48px}
 }
 @media (orientation:landscape) and (pointer:fine){.pads{display:none}.crt{width:min(100vw,(100vh)*1.32)}}
+#full{display:none}
+@media (pointer:fine){
+ #full{display:block}
+ .pads{display:none!important}
+ .bar{position:static}
+ .crt{flex:1;min-height:0;height:auto;width:100%!important;max-height:none}
+ canvas{object-fit:contain}
+}
 </style>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body>
 <main id="screen"></main>
 <section id="game" hidden>
-  <div class="bar"><button id="quit">☰</button><button id="pause">⏸</button><button id="mute">🔊</button></div>
+  <div class="bar"><button id="quit">☰</button><button id="pause">⏸</button><button id="mute">🔊</button><button id="full">⛶</button></div>
   <div class="crt"><canvas id="cv" width="296" height="224"></canvas></div>
   <div class="pads">
     <div class="pad" data-p="0"><div class="dpad"><span>▲</span><span>▶</span><span>▼</span><span>◀</span></div><button class="fire">ВОГОНЬ</button></div>
@@ -671,13 +679,24 @@ const Game = (() => {
   }
   function settings() {
     const stars = Cloud.starsTotal();
-    show(`<h2>НАЛАШТУВАННЯ</h2>${btn('snd','ЗВУК: '+(Sfx.muted?'ВИМК':'УВІМК'))}${btn('scan','СКАНЛАЙНИ: '+(D.scanlines?'УВІМК':'ВИМК'))}
+    show(`<h2>НАЛАШТУВАННЯ</h2>${desktop ? btn('full','⛶ НА ВЕСЬ ЕКРАН') + btn('keys','РУХ: '+SCHEMES[D.keys||'both']) + '<p>Вогонь: пробіл або Enter. F: весь екран.</p>' : ''}${btn('snd','ЗВУК: '+(Sfx.muted?'ВИМК':'УВІМК'))}${btn('scan','СКАНЛАЙНИ: '+(D.scanlines?'УВІМК':'ВИМК'))}
       <p>Скіни (маєте ★ ${stars})</p>${Game.SKINS.map((s,i) => btn('skin', `<b style="color:${s.col}">■</b> ${s.name}${stars<s.need?' 🔒★'+s.need:''}`,
       `data-i="${i}" class="${D.skin===i?'on':''}" ${stars<s.need?'disabled':''}`)).join('')}${btn('back','НАЗАД')}`,
-      { snd:() => { Sfx.toggle(); icons(); settings(); },
+      { full:fullscreen,
+        keys:() => { const k = Object.keys(SCHEMES); D.keys = k[(k.indexOf(D.keys||'both')+1)%k.length]; Cloud.persist(); settings(); },
+        snd:() => { Sfx.toggle(); icons(); settings(); },
         scan:() => { D.scanlines = !D.scanlines; Cloud.persist(); apply(); settings(); },
         skin:el => { D.skin = +el.dataset.i; Cloud.persist(); apply(); settings(); }, back:menu });
   }
+  const desktop = matchMedia('(pointer:fine)').matches;
+  const domFull = () => { const el = document.documentElement;
+    if (document.fullscreenElement) document.exitFullscreen?.(); else el.requestFullscreen?.()?.catch?.(() => {}); };
+  function fullscreen() {
+    if (tg?.requestFullscreen && tg.isVersionAtLeast?.('8.0')) tg.isFullscreen ? tg.exitFullscreen() : tg.requestFullscreen();
+    else domFull();
+  }
+  tg?.onEvent?.('fullscreenFailed', e => { if (e?.error !== 'ALREADY_FULLSCREEN') domFull(); });
+  const SCHEMES = { both:'WASD І СТРІЛКИ', wasd:'WASD', arrows:'СТРІЛКИ' };
   const apply = () => { document.body.classList.toggle('scan', D.scanlines); Game.skin = D.skin; };
   const icons = () => { $('#mute').textContent = Sfx.muted ? '🔇' : '🔊'; };
 
@@ -780,7 +799,8 @@ const Game = (() => {
   }
 
   /* --- керування --- */
-  const KEYS = [ { KeyW:0, KeyD:1, KeyS:2, KeyA:3 }, { ArrowUp:0, ArrowRight:1, ArrowDown:2, ArrowLeft:3 } ];
+  const WASD = { KeyW:0, KeyD:1, KeyS:2, KeyA:3 };
+  const ARROWS = { ArrowUp:0, ArrowRight:1, ArrowDown:2, ArrowLeft:3, Numpad8:0, Numpad6:1, Numpad2:2, Numpad5:2, Numpad4:3 };
   const held = [[],[]];
   const local2 = () => mode.two && !net;
   function press(p, d, on) {
@@ -790,9 +810,13 @@ const Game = (() => {
   function key(e, on) {
     if (e.target.tagName === 'INPUT') return;
     let used = false;
-    KEYS.forEach((m,i) => { if (e.code in m) { press(local2()?i:0, m[e.code], on); used = true; } });
+    const scheme = D.keys || 'both';
+    // удвох за однією клавіатурою: 1P завжди WASD, 2P завжди стрілки
+    if (e.code in WASD && (local2() || scheme !== 'arrows')) { press(0, WASD[e.code], on); used = true; }
+    if (e.code in ARROWS && (local2() || scheme !== 'wasd')) { press(local2()?1:0, ARROWS[e.code], on); used = true; }
     if (e.code === 'Space') { Game.inputs[0].fire = on; used = true; }
-    if (e.code === 'Enter') { Game.inputs[local2()?1:0].fire = on; used = true; }
+    if (['Enter','NumpadEnter','ControlRight','Numpad0'].includes(e.code)) { Game.inputs[local2()?1:0].fire = on; used = true; }
+    if (on && !e.repeat && e.code === 'KeyF') fullscreen();
     if (on && (e.code === 'KeyP' || e.code === 'Escape') && !gameBox.hidden) pause();
     if (used && !gameBox.hidden) e.preventDefault();
   }
@@ -814,6 +838,7 @@ const Game = (() => {
     if (net) return; Game.paused = !Game.paused; reset();
     $('#pause').textContent = Game.paused ? '▶' : '⏸';
   }
+  $('#full').onclick = e => { fullscreen(); e.currentTarget.blur(); };
   $('#pause').onclick = pause; $('#quit').onclick = menu;
   $('#mute').onclick = () => { Sfx.toggle(); icons(); };
   document.addEventListener('visibilitychange', () => { if (document.hidden) { reset(); if (!net && !gameBox.hidden && !Game.paused) pause(); Sfx.engine(0); } });
