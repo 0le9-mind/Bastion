@@ -45,9 +45,10 @@ body.scan .crt::after{content:"";position:absolute;inset:0;pointer-events:none;b
  .duo .pad[data-p="1"] .dpad{left:auto;right:6px;bottom:4px}.duo .pad[data-p="1"] .fire{right:20px;top:48px}
 }
 @media (orientation:landscape) and (pointer:fine){.pads{display:none}.crt{width:min(100vw,(100vh)*1.32)}}
-#full{display:none}
+#full{position:fixed;z-index:3;right:4px;top:calc(4px + var(--tg-safe-area-inset-top,0px) + var(--tg-content-safe-area-inset-top,0px));padding:5px 7px;line-height:0}
+#game,#screen{padding-top:calc(var(--tg-safe-area-inset-top,0px) + var(--tg-content-safe-area-inset-top,0px))}
+#screen{padding-top:calc(16px + var(--tg-safe-area-inset-top,0px) + var(--tg-content-safe-area-inset-top,0px))}
 @media (pointer:fine){
- #full{display:block}
  .pads{display:none!important}
  .bar{position:static}
  .crt{flex:1;min-height:0;height:auto;width:100%!important;max-height:none}
@@ -59,7 +60,8 @@ body.scan .crt::after{content:"";position:absolute;inset:0;pointer-events:none;b
 <body>
 <main id="screen"></main>
 <section id="game" hidden>
-  <div class="bar"><button id="quit">☰</button><button id="pause">⏸</button><button id="mute">🔊</button><button id="full">⛶</button></div>
+  <button id="full" aria-label="На весь екран"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="#fff" stroke-width="2"><path d="M1 6V1h5M10 1h5v5M15 10v5h-5M6 15H1v-5"/></svg></button>
+  <div class="bar"><button id="quit">☰</button><button id="pause">⏸</button><button id="mute">🔊</button></div>
   <div class="crt"><canvas id="cv" width="296" height="224"></canvas></div>
   <div class="pads">
     <div class="pad" data-p="0"><div class="dpad"><span>▲</span><span>▶</span><span>▼</span><span>◀</span></div><button class="fire">ВОГОНЬ</button></div>
@@ -243,7 +245,7 @@ const Cloud = (() => {
   const fresh = () => ({ level:1, best:0, stars:{}, skin:0, scanlines:false, dirty:false });
   let data = fresh(), db = null, uid = null, ready = Promise.resolve(false);
   try { data = Object.assign(fresh(), JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) {}
-  let error = '', stage = '';
+  let error = '', stage = '', note = 'очікує зв\'язку з хмарою', busy = false;
   function explain(e) {
     const m = String((e && (e.code || '') + ' ' + e.message) || e);
     const hint = /api-key|API key/i.test(m) ? 'Неправильний ключ: скопіюйте apiKey ще раз.'
@@ -263,20 +265,59 @@ const Cloud = (() => {
     data.level = Math.max(data.level, r.level || 1); data.best = Math.max(data.best, r.best || 0);
     for (const [k,v] of Object.entries(r.stars || {})) data.stars[k] = Math.max(data.stars[k] || 0, v);
   }
+  // спільний акаунт: логін і пароль лежать у Telegram CloudStorage, яка однакова на всіх пристроях
+  const storage = () => { const t = window.Telegram?.WebApp; return tgUser() && t?.isVersionAtLeast?.('6.9') ? t.CloudStorage : null; };
+  const call = (fn) => new Promise((res, rej) => { setTimeout(() => rej(new Error('timeout')), 5000);
+    fn((err, v) => err ? rej(new Error(String(err))) : res(v)); });
+  const rand = () => Array.from(crypto.getRandomValues(new Uint8Array(24)), b => b.toString(16).padStart(2,'0')).join('');
+  async function account() {
+    const auth = firebase.auth();
+    await new Promise(res => { const off = auth.onAuthStateChanged(() => { setTimeout(() => off(), 0); res(); }); });
+    const user = auth.currentUser || (await auth.signInAnonymously()).user;
+    const cs = storage();
+    if (!cs) { note = 'лише на цьому пристрої (відкрийте гру через Telegram)'; return user.uid; }
+    try {
+      const raw = await call(cb => cs.getItem('acc', cb));
+      if (!raw) {
+        if (user.isAnonymous) {
+          const acc = { e:'p' + rand() + '@example.com', p:rand() };
+          await user.linkWithCredential(firebase.auth.EmailAuthProvider.credential(acc.e, acc.p)); // uid не змінюється
+          await call(cb => cs.setItem('acc', JSON.stringify(acc), cb));
+        } else { note = 'лише на цьому пристрої'; return user.uid; }
+      } else {
+        const acc = JSON.parse(raw);
+        if (user.email !== acc.e) {
+          if (user.isAnonymous) { // прибираємо дубль із таблиці лідерів
+            await firebase.database().ref('leaderboard/' + user.uid).remove().catch(() => {});
+            await firebase.database().ref('users/' + user.uid).remove().catch(() => {});
+          }
+          data.dirty = true;
+          await auth.signInWithEmailAndPassword(acc.e, acc.p);
+        }
+      }
+      note = 'увімкнена: один акаунт на всіх пристроях'; data.dirty = true;
+    } catch (e) {
+      note = /operation-not-allowed/.test(String(e.code)) ? 'увімкніть Email/Password у Firebase Authentication'
+        : 'не вдалася (' + String(e.code || e.message).slice(0,60) + ')';
+    }
+    return (auth.currentUser || (await auth.signInAnonymously()).user).uid;
+  }
   function init() {
+    if (db || busy) return ready;
     if (!CONFIG.apiKey || !CONFIG.databaseURL) { error = 'У SETTINGS порожній ключ або адреса бази.'; return ready; }
     if (!window.firebase || !firebase.auth || !firebase.database) { error = 'Не завантажилися скрипти Firebase (мережа або блокувальник).'; return ready; }
+    busy = true;
     ready = (async () => {
       try {
         error = ''; stage = 'запуск';
         if (!firebase.apps.length) firebase.initializeApp(CONFIG);
         stage = 'вхід';
-        uid = (await firebase.auth().signInAnonymously()).user.uid; db = firebase.database();
+        uid = await account(); db = firebase.database();
         stage = 'база';
         const snap = await db.ref('users/'+uid).get();
         const v = snap.val(); if (v) merge(JSON.parse(v.save));
-        persist(); flush(); return true;
-      } catch (e) { explain(e); db = null; console.warn('Firebase:', e.message); return false; }
+        persist(); flush(); busy = false; return true;
+      } catch (e) { explain(e); db = null; busy = false; console.warn('Firebase:', e.message); return false; }
     })();
     return ready;
   }
@@ -300,6 +341,7 @@ const Cloud = (() => {
       s.forEach(c => { a.push({ ...c.val(), me:c.key === uid }); });
       return a.reverse();
     },
+    get note() { return note; },
     explain, get error() { return error; },
     get db() { return db; }, get uid() { return uid; }, get ready() { return ready; },
   };
@@ -537,6 +579,31 @@ const Game = (() => {
     ctx.fillStyle = '#ffe060'; ctx.font = '11px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText({star:'↑',bomb:'ϟ',spade:'▣',clock:'❄',helmet:'◎',life:'+'}[type], x+8, y+9);
   }
+  // штаб: емблема сірого пугача, 16x16 пікселів
+  const OWL = [
+    '.d............d.',
+    '.dd..........dd.',
+    '.dgd.dddddd.dgd.',
+    '..dggggllggggd..',
+    '..dwwwgggggwwwd.',
+    '.dwooowggwooowd.',
+    '.dwokowggwokowd.',
+    '.dwooowbbwooowd.',
+    '.ddwwwgbbgwwwdd.',
+    '.dggglllllllggd.',
+    'ddgglldlldllggdd',
+    'dgdglllllllldgd.',
+    'dgdgldlldlldgdd.',
+    '.ddggllllllggdd.',
+    '...dggddddggd...',
+    '....bb....bb....' ];
+  const OWL_COL = { d:'#4a4e58', g:'#8b909c', l:'#c4c8d0', w:'#e4e6ea', o:'#ffa818', k:'#101018', b:'#d8a040' };
+  function drawOwl(x, y, alive) {
+    OWL.forEach((row,j) => [...row].forEach((c,i) => {
+      if (c === '.' || (!alive && j < 7 && (i+j)%3 === 0)) return;
+      R(ctx, x+i, y+j, 1, 1, alive ? OWL_COL[c] : (c === 'd' ? '#222' : '#555'));
+    }));
+  }
   function render() {
     if (!S) return;
     // вертикально: панель зверху, поле на всю ширину; горизонтально: панель збоку
@@ -549,11 +616,7 @@ const Game = (() => {
     if (dirty) paintGrid();
     drawCells(ctx,3,(c,x,y) => { R(c,x,y,4,4,'#2038c0'); if (((x+y)/4 + (S.t>>5))%4===0) R(c,x,y+1,3,1,'#80a8ff'); });
     ctx.drawImage(layer,0,0);
-    // штаб: кристал
-    ctx.fillStyle = S.baseAlive ? '#50e8d8' : '#555'; ctx.beginPath();
-    if (S.baseAlive) { ctx.moveTo(104,193); ctx.lineTo(111,200); ctx.lineTo(104,207); ctx.lineTo(97,200); }
-    else { ctx.moveTo(97,207); ctx.lineTo(101,200); ctx.lineTo(104,205); ctx.lineTo(108,201); ctx.lineTo(111,207); }
-    ctx.fill();
+    drawOwl(96, 192, S.baseAlive);
     for (const p of S.players) if (!p.dead && p.lives>=0 && !(p.stun && S.t&8)) {
       drawTank(p.x,p.y,p.dir, SKINS[p.p===0?skin:(skin===1?0:1)].col, p.moving?S.t>>2:0, p.rank>=3);
       for (let i=0;i<p.rank;i++) R(ctx,p.x+1+i*3,p.y+15,2,1,'#fff');
@@ -680,7 +743,7 @@ const Game = (() => {
   function settings() {
     const stars = Cloud.starsTotal();
     show(`<h2>НАЛАШТУВАННЯ</h2>${desktop ? btn('full','⛶ НА ВЕСЬ ЕКРАН') + btn('keys','РУХ: '+SCHEMES[D.keys||'both']) + '<p>Вогонь: пробіл або Enter. F: весь екран.</p>' : ''}${btn('snd','ЗВУК: '+(Sfx.muted?'ВИМК':'УВІМК'))}${btn('scan','СКАНЛАЙНИ: '+(D.scanlines?'УВІМК':'ВИМК'))}
-      <p>Скіни (маєте ★ ${stars})</p>${Game.SKINS.map((s,i) => btn('skin', `<b style="color:${s.col}">■</b> ${s.name}${stars<s.need?' 🔒★'+s.need:''}`,
+      <p>Синхронізація: ${Cloud.note}</p><p>Скіни (маєте ★ ${stars})</p>${Game.SKINS.map((s,i) => btn('skin', `<b style="color:${s.col}">■</b> ${s.name}${stars<s.need?' 🔒★'+s.need:''}`,
       `data-i="${i}" class="${D.skin===i?'on':''}" ${stars<s.need?'disabled':''}`)).join('')}${btn('back','НАЗАД')}`,
       { full:fullscreen,
         keys:() => { const k = Object.keys(SCHEMES); D.keys = k[(k.indexOf(D.keys||'both')+1)%k.length]; Cloud.persist(); settings(); },
