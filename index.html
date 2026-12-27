@@ -56,6 +56,14 @@ body.scan .crt::after{content:"";position:absolute;inset:0;pointer-events:none;b
 }
 #pause{border-color:#f0b830;color:#f0b830;min-width:130px;font-size:9px}
 @media (orientation:landscape) and (pointer:coarse){#pause{min-width:0;font-size:7px}}
+/* ПК: піксельний шрифт чіткий лише в розмірах, кратних 8px */
+@media (pointer:fine){
+ html,body{font-size:16px}
+ h1{font-size:32px}h2{font-size:16px}.stars{font-size:24px}
+ .row button,#pause,.grid small{font-size:8px}.row button,#pause{font-size:16px}
+ .grid button{height:56px}
+ canvas{image-rendering:auto}
+}
 </style>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
@@ -134,6 +142,7 @@ const Sfx = (() => {
     get muted() { return muted; },
     toggle() { muted = !muted; localStorage.setItem('b500_mute', muted ? '1' : '0'); if (master) master.gain.value = gainNow(); return muted; },
     get volume() { return vol; },
+    load() { muted = localStorage.getItem('b500_mute') === '1'; vol = +localStorage.getItem('b500_vol') || vol; if (master) master.gain.value = gainNow(); },
     louder() { vol = vol % 4 + 1; localStorage.setItem('b500_vol', vol); if (master) master.gain.value = gainNow(); },
   };
 })();
@@ -620,9 +629,13 @@ const Game = (() => {
     // вертикально: панель зверху, поле на всю ширину; горизонтально: панель збоку
     tall = innerHeight >= innerWidth;
     const W = tall ? 216 : 296, H = tall ? 240 : 224;
-    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; ctx.imageSmoothingEnabled = false; }
+    // на ПК малюємо у високій роздільності, щоб цифри не ламались при збільшенні
+    const k = matchMedia('(pointer:fine)').matches && cv.clientWidth
+      ? Math.max(1, Math.ceil(Math.min(cv.clientWidth/W, cv.clientHeight/H) * devicePixelRatio)) : 1;
+    if (cv.width !== W*k || cv.height !== H*k) { cv.width = W*k; cv.height = H*k; }
+    ctx.setTransform(k,0,0,k,0,0); ctx.imageSmoothingEnabled = false;
     OX = tall ? 4 : 8; OY = tall ? 28 : 8;
-    R(ctx,0,0,cv.width,cv.height,'#14203c'); R(ctx,OX-2,OY-2,FIELD+4,FIELD+4,'#2a9d94'); R(ctx,OX,OY,FIELD,FIELD,'#000');
+    R(ctx,0,0,W,H,'#14203c'); R(ctx,OX-2,OY-2,FIELD+4,FIELD+4,'#2a9d94'); R(ctx,OX,OY,FIELD,FIELD,'#000');
     ctx.save(); ctx.translate(OX,OY);
     if (dirty) paintGrid();
     drawCells(ctx,3,(c,x,y) => { R(c,x,y,4,4,'#2038c0'); if (((x+y)/4 + (S.t>>5))%4===0) R(c,x,y+1,3,1,'#80a8ff'); });
@@ -759,18 +772,46 @@ const Game = (() => {
       ${btn('vol','ГУЧНІСТЬ: '+'■'.repeat(Sfx.volume)+'□'.repeat(4-Sfx.volume))}<p>Синхронізація: ${Cloud.note}</p><p>Скіни (маєте ★ ${stars})</p>${Game.SKINS.map((s,i) => btn('skin', `<b style="color:${s.col}">■</b> ${s.name}${stars<s.need?' 🔒★'+s.need:''}`,
       `data-i="${i}" class="${D.skin===i?'on':''}" ${stars<s.need?'disabled':''}`)).join('')}${btn('back','НАЗАД')}`,
       { full:fullscreen,
-        keys:() => { const k = Object.keys(SCHEMES); D.keys = k[(k.indexOf(D.keys||'both')+1)%k.length]; Cloud.persist(); settings(); },
-        vol:() => { Sfx.init(); Sfx.louder(); Sfx.play('bonus'); settings(); },
-        snd:() => { Sfx.toggle(); icons(); settings(); },
-        scan:() => { D.scanlines = !D.scanlines; Cloud.persist(); apply(); settings(); },
-        skin:el => { D.skin = +el.dataset.i; Cloud.persist(); apply(); settings(); }, back:menu });
+        keys:() => { const k = Object.keys(SCHEMES); D.keys = k[(k.indexOf(D.keys||'both')+1)%k.length]; saveSettings(); settings(); },
+        vol:() => { Sfx.init(); Sfx.louder(); saveSettings(); Sfx.play('bonus'); settings(); },
+        snd:() => { Sfx.toggle(); saveSettings(); icons(); settings(); },
+        scan:() => { D.scanlines = !D.scanlines; saveSettings(); apply(); settings(); },
+        skin:el => { D.skin = +el.dataset.i; saveSettings(); apply(); settings(); }, back:menu });
   }
   const desktop = matchMedia('(pointer:fine)').matches;
   const domFull = () => { const el = document.documentElement;
     if (document.fullscreenElement) document.exitFullscreen?.(); else el.requestFullscreen?.()?.catch?.(() => {}); };
+  const native = () => tg?.requestFullscreen && tg.isVersionAtLeast?.('8.0');
   function fullscreen() {
-    if (tg?.requestFullscreen && tg.isVersionAtLeast?.('8.0')) tg.isFullscreen ? tg.exitFullscreen() : tg.requestFullscreen();
-    else domFull();
+    const on = !(native() ? tg.isFullscreen : document.fullscreenElement);
+    D.full = on; saveSettings();
+    if (native()) on ? tg.requestFullscreen() : tg.exitFullscreen(); else domFull();
+  }
+  tg?.onEvent?.('fullscreenChanged', () => { D.full = !!tg.isFullscreen; saveSettings(); });
+
+  // налаштування ПК: на пристрої + копія в Telegram CloudStorage
+  const cloudSet = () => desktop && tg?.initDataUnsafe?.user && tg.isVersionAtLeast?.('6.9') ? tg.CloudStorage : null;
+  function saveSettings() {
+    Cloud.persist();
+    cloudSet()?.setItem('pc', JSON.stringify({ full:!!D.full, keys:D.keys, skin:D.skin, scan:D.scanlines,
+      vol:localStorage.getItem('b500_vol'), mute:localStorage.getItem('b500_mute') }));
+  }
+  function openFull() { // відновлюємо повний екран після запуску
+    if (!D.full) return;
+    if (native()) { if (!tg.isFullscreen) tg.requestFullscreen(); }
+    else if (!document.fullscreenElement) document.addEventListener('pointerdown', () => {
+      if (D.full && !document.fullscreenElement) document.documentElement.requestFullscreen?.()?.catch?.(() => {}); }, { once:true });
+  }
+  function loadSettings() {
+    const cs = cloudSet(); if (!cs) return openFull();
+    cs.getItem('pc', (err, raw) => {
+      try { if (!err && raw) { const o = JSON.parse(raw);
+        Object.assign(D, { full:o.full, keys:o.keys, skin:o.skin || 0, scanlines:o.scan });
+        if (o.vol) localStorage.setItem('b500_vol', o.vol);
+        if (o.mute) localStorage.setItem('b500_mute', o.mute);
+        Cloud.persist(); Sfx.load(); apply(); icons(); } } catch (e) {}
+      openFull();
+    });
   }
   tg?.onEvent?.('fullscreenFailed', e => { if (e?.error !== 'ALREADY_FULLSCREEN') domFull(); });
   const SCHEMES = { both:'WASD І СТРІЛКИ', wasd:'WASD', arrows:'СТРІЛКИ' };
@@ -918,12 +959,12 @@ const Game = (() => {
   function label() { $('#pause').textContent = Game.paused ? '▶ ГРАТИ' : 'II ПАУЗА'; }
   $('#full').onclick = e => { fullscreen(); e.currentTarget.blur(); };
   $('#pause').onclick = e => { pause(); e.currentTarget.blur(); }; $('#quit').onclick = menu;
-  $('#mute').onclick = () => { Sfx.toggle(); icons(); };
+  $('#mute').onclick = () => { Sfx.toggle(); saveSettings(); icons(); };
   document.addEventListener('visibilitychange', () => { if (document.hidden) { reset(); if (!net && !gameBox.hidden && !Game.paused) pause(); Sfx.engine(0); } });
 
   apply(); icons();
   const code = tg?.initDataUnsafe?.start_param || new URLSearchParams(location.search).get('room');
-  Cloud.init(); menu();
+  Cloud.init(); menu(); loadSettings();
   if (code && /^[a-z0-9]{8}$/.test(code)) join(code);
 })();
 </script>
